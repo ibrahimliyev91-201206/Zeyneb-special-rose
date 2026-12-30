@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rose bouquet</title>
+<meta name="claude:search" content="A 30-second generative animation of a dome of 36 red roses drawn from about 460,000 tiny dots that grow from buds into full bloom, with wind, floating dust and a slow camera orbit. Portrait 9:16 stage built with Three.js. Resembles particle art and generative flower videos.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--stage:#000;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;background:var(--stage);overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#stage{width:100vw;height:100%;display:grid;place-items:center}
+#box{position:relative;overflow:hidden}
+#box canvas{display:block}
+#glow{position:absolute;inset:0;width:100%;height:100%;filter:blur(9px) brightness(1.3);mix-blend-mode:screen;opacity:.55;pointer-events:none}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 52%,rgba(0,0,0,.72) 100%)}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:#a5122a;font-size:.95rem;letter-spacing:.02em;transition:opacity .6s}
+</style>
+</head>
+<body>
+<div id="stage"><div id="box"><canvas id="gl"></canvas><canvas id="glow"></canvas><div id="vig"></div></div></div>
+<div id="load">Growing the bouquet…</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ---------- layout ---------- */
+const DURATION=30,D=Math.PI/180,V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const DOME_C=V(0,1.5,-2.6),DOME_R=3.55,BUNDLE=V(.05,-2.7,-1.3),STEM_END_Y=-7.2;
+function rng(seed){let a=seed>>>0;return()=>{a=(a+0x6d2b79f5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296}}
+const dir=(p,a)=>V(Math.sin(p*D)*Math.cos(a*D),Math.sin(p*D)*Math.sin(a*D),Math.cos(p*D));
+const R0=rng(2026),j=a=>(R0()-.5)*2*a;
+const RINGS=[[0,1,.66],[23,6,.62],[45,11,.6],[66,13,.57]],spec=[];
+{let n=0;const TOTAL=31;
+RINGS.forEach(([p,count,size],ri)=>{for(let i=0;i<count;i++){
+const a=(i/count)*360+ri*17+90,order=n/(TOTAL-1),appear=n===0?.4:1.4+order*14.2+j(.4),bloom=17+ri*1.25+R0()*1.6;
+const half=(ri===2&&i%4===1)||(ri===3&&i%5===2);
+spec.push({p,a,size,appear,bloom,dur:5.6-ri*.4+j(.5),final:half?.6:1});n++}});
+[[34,60],[34,240],[56,150],[56,330],[76,90]].forEach(([p,a],i)=>spec.push({p,a,size:.38,appear:[3.2,4.6,11.5,13,14.6][i],bloom:21+i*.5,dur:3,final:[.18,.3,.24,.4,.2][i]}))}
+const ROSES=spec.map((s,id)=>{const d=dir(s.p+j(3),s.a+j(4)).normalize();
+const head=DOME_C.clone().addScaledVector(d,DOME_R*(s.size<.45?.95:1));
+const axis=d.clone().add(V(j(.18),j(.12)+.06,j(.08))).normalize();
+return{id,...s,size:s.size*(1+j(.06)),head,axis,spin:R0()*Math.PI*2,tone:.86+R0()*.26}});
+function nearestRose(p){let b=0,bd=1e9;ROSES.forEach(r=>{const d=r.head.distanceTo(p);if(d<bd){bd=d;b=r.id}});return b}
+const LEAVES=[];
+{const L=rng(77);
+const gaps=[...Array.from({length:6},(_,i)=>[12,i*60+30]),...Array.from({length:10},(_,i)=>[34,i*36+8]),...Array.from({length:12},(_,i)=>[56,i*30+20]),...Array.from({length:12},(_,i)=>[77,i*30+5])];
+gaps.forEach(([p,a],i)=>{const d=dir(p+(L()-.5)*6,a+(L()-.5)*10).normalize();
+const base=DOME_C.clone().addScaledVector(d,DOME_R*(p>70?.93:.84));
+const out=V(d.x,d.y,0).normalize();if(!isFinite(out.x))out.set(Math.cos(a*D),Math.sin(a*D),0);
+const tip=out.clone().multiplyScalar(.8).addScaledVector(d,.55).normalize();
+LEAVES.push({id:i,base,dirv:tip,normal:d,size:p>70?.85+L()*.25:p<20?.4+L()*.1:.5+L()*.18,appear:5.5+L()*9+(p>60?2:0),seed:L(),rose:nearestRose(base)})});
+for(let i=0;i<7;i++){const a=(205+i*21)*D;
+const base=V(BUNDLE.x+Math.cos(a)*.35,BUNDLE.y+1.25+Math.sin(a)*.2,BUNDLE.z-.2+L()*.3);
+const dv=V(Math.cos(a)*.85,Math.sin(a)*.5-.15,.25).normalize();
+LEAVES.push({id:LEAVES.length,base,dirv:dv,normal:V(0,.35,1).normalize(),size:.7+L()*.2,appear:7+L()*6,seed:L(),rose:-1})}}
+function stemCurve(r){const p0=r.head.clone().addScaledVector(r.axis,-.12*r.size),p1=p0.clone().addScaledVector(r.axis,-1.6),
+p2=BUNDLE.clone().add(V((r.head.x-BUNDLE.x)*.18,1.2,0)),p3=BUNDLE.clone().add(V((r.head.x-BUNDLE.x)*.04,0,(r.head.z-BUNDLE.z)*.04)),
+end=V(-(r.head.x-BUNDLE.x)*.12,STEM_END_Y,BUNDLE.z+(r.id%3)*.1);
+const path=new THREE.CurvePath();
+path.add(new THREE.CubicBezierCurve3(p0,p1,p2,p3));
+path.add(new THREE.CubicBezierCurve3(p3,p3.clone().add(p3.clone().sub(p2).multiplyScalar(.5)),end.clone().add(V(0,1.6,0)),end));
+return path}
+
+/* ---------- particles ---------- */
+const GOLDEN=2.39996323,PER_ROSE=10200,PETALS=22;
+const petalShape=u=>{const x=2*Math.pow(u,1.3)-1;return Math.sqrt(Math.max(0,1-Math.pow(Math.abs(x),2.4)))};
+function buildRoses(density){
+const per=Math.round(PER_ROSE*density),n=Math.ceil(ROSES.length*per*1.06),A=k=>new Float32Array(n*k);
+const at={position:A(3),aRoseA:A(4),aRoseB:A(4),aRoseT:A(4),aPetal:A(4),aPetal2:A(4),aUV:A(4)};
+let o=0;
+ROSES.forEach(r=>{const R=rng(1000+r.id);
+const petals=Array.from({length:PETALS},(_,i)=>{const k=i/(PETALS-1);
+return{k,theta:i*GOLDEN+r.spin+(R()-.5)*.15,L:(.36+.78*Math.pow(k,.8))*(.93+R()*.14),W:(.24+.58*Math.pow(k,.7))*(.9+R()*.2),r0:.05+.2*k,jit:(R()-.5)*9}});
+const area=petals.map(p=>p.L*p.W),total=area.reduce((a,b)=>a+b,0);
+const nSepal=Math.round(per*.06),nHip=Math.round(per*.025),nPetal=per-nSepal-nHip;
+const put=(pt,u,v,type)=>{
+at.aRoseA.set([r.head.x,r.head.y,r.head.z,r.size],o*4);at.aRoseB.set([r.axis.x,r.axis.y,r.axis.z,r.spin],o*4);
+at.aRoseT.set([r.appear,r.bloom,r.dur,r.final],o*4);at.aPetal.set([pt.theta,pt.k,pt.L,pt.W],o*4);
+at.aPetal2.set([pt.r0,pt.jit,type,r.id],o*4);at.aUV.set([u,v,R(),R()],o*4);o++};
+petals.forEach((p,i)=>{const cnt=Math.round(nPetal*area[i]/total);
+for(let c=0;c<cnt;c++){let u,v;
+if(c%9===0){u=.08+R()*.92;v=(R()<.5?-1:1)*(.95+R()*.05);if(R()<.3){u=.94+R()*.06;v=R()*2-1}}
+else{do{u=R()}while(R()>petalShape(u)+.05);v=R()*2-1}
+put(p,u,v,0)}});
+for(let s=0;s<5;s++){const sp={theta:(s/5)*Math.PI*2+r.spin+.4,k:.5,L:1+R()*.2,W:.26,r0:.27,jit:0};
+for(let c=0;c<nSepal/5;c++)put(sp,Math.sqrt(R()),R()*2-1,1)}
+const hip={theta:0,k:0,L:0,W:0,r0:0,jit:0};
+for(let c=0;c<nHip;c++)put(hip,R(),R(),2)});
+for(const k in at)at[k]=at[k].slice(0,o*(at[k].length/n));
+return{attributes:at,count:o}}
+function buildFoliage(density){
+const recs=[],R=rng(4242),up=V(0,0,1);
+const roseInfo=id=>id<0?[0,0,0,-1]:[ROSES[id].head.x,ROSES[id].head.y,ROSES[id].head.z,ROSES[id].appear];
+LEAVES.forEach(lf=>{
+const N=lf.normal.clone().normalize(),Dv=lf.dirv.clone().addScaledVector(N,-lf.dirv.dot(N)).normalize(),S=N.clone().cross(Dv).normalize();
+const Ll=.95*lf.size,Wl=.36*lf.size,fold=.35+R()*.2,curl=.2+R()*.25,cnt=Math.round(2200*lf.size*lf.size*density);
+for(let c=0;c<cnt;c++){let u,v;
+if(c%10===0){u=R();v=(R()-.5)*.06}
+else{do{u=R()}while(R()>Math.pow(Math.max(0,Math.sin(Math.PI*Math.pow(u,.72))),.9)+.03);v=R()*2-1}
+const w=Wl*Math.pow(Math.max(0,Math.sin(Math.PI*Math.pow(u,.72))),.9)*(1+.05*Math.sin(u*40));
+const p=lf.base.clone().addScaledVector(Dv,u*Ll).addScaledVector(S,v*w).addScaledVector(N,fold*Math.abs(v)*w*.4-curl*u*u*Ll*.25);
+recs.push({p,base:lf.base,rose:roseInfo(lf.rose),info:[0,lf.rose,lf.appear,lf.seed],param:[u,v,lf.rose<0?1:.12,R()],n:N})}});
+ROSES.forEach(r=>{
+const path=stemCurve(r),cnt=Math.round(700*density),rad=.045;
+const pt=s=>path.getPoint(s),tg=s=>path.getPoint(Math.min(1,s+.002)).sub(path.getPoint(Math.max(0,s-.002))).normalize();
+for(let c=0;c<cnt;c++){const s=R(),P=pt(s),T=tg(s);
+const A=T.clone().cross(up).normalize(),B=T.clone().cross(A).normalize(),ang=R()*Math.PI*2;
+const nrm=A.clone().multiplyScalar(Math.cos(ang)).addScaledVector(B,Math.sin(ang));
+recs.push({p:P.clone().addScaledVector(nrm,rad),base:P,rose:roseInfo(r.id),info:[1,r.id,r.appear,R()],param:[s,Math.cos(ang),s,R()],n:nrm})}
+for(let k=0;k<4;k++){const s=.5+k*.1+R()*.05,P=pt(s),T=tg(s),side=T.clone().cross(up).normalize().multiplyScalar(k%2?1:-1);
+for(let c=0;c<70*density;c++){const h=R();
+const q=P.clone().addScaledVector(side,rad+h*.09).addScaledVector(T,h*.04).addScaledVector(V(R()-.5,R()-.5,R()-.5),(1-h)*.025);
+recs.push({p:q,base:P,rose:roseInfo(r.id),info:[2,r.id,r.appear,R()],param:[s,h,s,R()],n:side})}}});
+const n=recs.length;
+const at={position:new Float32Array(n*3),aBase:new Float32Array(n*3),aRose:new Float32Array(n*4),aInfo:new Float32Array(n*4),aParam:new Float32Array(n*4),aNormal:new Float32Array(n*3)};
+recs.forEach((q,i)=>{q.p.toArray(at.position,i*3);q.base.toArray(at.aBase,i*3);at.aRose.set(q.rose,i*4);at.aInfo.set(q.info,i*4);at.aParam.set(q.param,i*4);q.n.toArray(at.aNormal,i*3)});
+return{attributes:at,count:n}}
+function buildDust(count=1800){const R=rng(99),pos=new Float32Array(count*3),seed=new Float32Array(count);
+for(let i=0;i<count;i++){pos.set([(R()-.5)*16,-8+R()*18,-9+R()*12],i*3);seed[i]=R()}
+return{position:pos,seed}}
+
+/* ---------- shaders ---------- */
+const common=`
+uniform float uT,uWind,uSize,uPxScale;uniform vec3 uDomeC;
+float easeOut(float x){return 1.0-pow(1.0-x,3.0);}
+float gust(float t){return 1.0+1.3*pow(0.5+0.5*sin(t*0.23+1.3),8.0)+0.35*pow(0.5+0.5*sin(t*0.61+4.0),6.0);}
+vec3 windOffset(float id,float t){
+float x=sin(t*0.83+id*1.37)*0.55+sin(t*1.71+id*0.53)*0.22+sin(t*0.31+id*2.1)*0.35+sin(t*2.9+id)*0.05;
+float z=sin(t*0.67+id*0.91+1.0)*0.45+sin(t*1.43+id*1.9)*0.18+sin(t*0.27+id*0.7)*0.25;
+return vec3(x,0.12*x*z-0.05*abs(x),z)*0.055*gust(t);}
+vec3 headNow(vec3 head,float appear,float t){float k=smoothstep(0.0,1.0,clamp((t-appear)/7.5,0.0,1.0));return mix(uDomeC+(head-uDomeC)*0.5,head,k);}
+`;
+const roseVertex=common+`
+attribute vec4 aRoseA,aRoseB,aRoseT,aPetal,aPetal2,aUV;
+varying vec3 vColor;
+float shapeP(float u){float x=2.0*pow(u,1.3)-1.0;return sqrt(max(0.0,1.0-pow(abs(x),2.4)));}
+float shapeS(float u){return pow(max(0.0,sin(3.14159265*pow(u,0.5))),1.2)*(1.0-0.35*u);}
+vec3 petal(float u,float v,float theta,float r0,float L,float W,float phi,float bend,float wrap,float cup,float roll,float sep){
+float rho=0.0,y=0.0;float du=u/6.0;
+for(int i=0;i<6;i++){float s=(float(i)+0.5)*du;float a=phi+bend*pow(s,1.5);rho+=sin(a)*L*du;y+=cos(a)*L*du;}
+float aU=phi+bend*pow(u,1.5);
+rho+=r0;
+float w=W*(sep>0.5?shapeS(u):shapeP(u));
+float Rw=max(rho,0.04)/max(wrap,0.05);
+float al=clamp(v*w/Rw,-2.9,2.9);
+float ang=theta+al;
+vec2 ec=vec2(cos(ang),sin(ang));
+float off=cup*w*v*v*(0.4+0.6*u)-roll*w*(smoothstep(0.45,1.0,u)*pow(abs(v),2.5)+0.45*smoothstep(0.8,1.0,u));
+return vec3(cos(theta)*(rho-Rw)+ec.x*Rw-cos(aU)*ec.x*off,y+sin(aU)*off,sin(theta)*(rho-Rw)+ec.y*Rw-cos(aU)*ec.y*off);}
+vec3 redRamp(float x){
+x=clamp(x,0.0,1.0);
+vec3 c0=vec3(0.16,0.01,0.03);vec3 c1=vec3(0.34,0.02,0.06);vec3 c2=vec3(0.55,0.04,0.09);
+vec3 c3=vec3(0.74,0.07,0.12);vec3 c4=vec3(0.86,0.1,0.13);vec3 c5=vec3(0.98,0.27,0.25);
+if(x<0.2)return mix(c0,c1,x/0.2);
+if(x<0.42)return mix(c1,c2,(x-0.2)/0.22);
+if(x<0.64)return mix(c2,c3,(x-0.42)/0.22);
+if(x<0.84)return mix(c3,c4,(x-0.64)/0.2);
+return mix(c4,c5,(x-0.84)/0.16);}
+void main(){
+float id=aPetal2.w,type=aPetal2.z;
+float appear=aRoseT.x,bloomT=aRoseT.y,dur=aRoseT.z,fin=aRoseT.w;
+float t=uT;
+float asmb=clamp((t-appear-aUV.z*1.6)/1.1,0.0,1.0);
+if(asmb<=0.0){gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;vColor=vec3(0.0);return;}
+float grow=clamp((t-appear)/max(2.0,bloomT-appear),0.0,1.0);
+float scale=aRoseA.w*mix(0.32,1.0,1.0-pow(1.0-grow,2.0));
+float bp=clamp((t-bloomT)/dur,0.0,1.0);
+float bloom=fin*(0.5-0.5*cos(3.14159265*bp));
+bloom+=0.012*fin*sin(t*0.9+id*1.7)*smoothstep(24.0,28.0,t);
+float gw=uWind*gust(t);
+float k=aPetal.y,u=aUV.x,v=aUV.y;
+const float D=0.01745329;
+vec3 l,lu,lv;
+float dv=v>0.9?-0.05:0.05;
+if(type<1.5){
+float phi,bend,wrap,cup,roll,sep=type;
+if(type<0.5){
+float b=clamp((bloom-(1.0-k)*0.42)/0.58,0.0,1.0);
+float e=b*b*(3.0-2.0*b);
+float flutter=gw*(0.012+0.07*k*u*u)*sin(t*2.6+aUV.w*0.6+k*9.0+id);
+phi=mix(3.0+12.0*k,12.0+64.0*pow(k,1.3)+aPetal2.y,e)*D+flutter;
+bend=mix(-(10.0+44.0*k),-14.0+52.0*k,e)*D;
+wrap=mix(1.0,0.95-0.7*k,e);
+cup=mix(1.0,0.95-0.45*k,e);
+roll=mix(0.0,0.42*k,e);
+}else{
+float se=clamp(bloom*1.7,0.0,1.0);
+se=se*se*(3.0-2.0*se);
+phi=mix(17.0,122.0,se)*D;
+bend=mix(-44.0,34.0,se)*D;
+wrap=mix(1.0,0.2,se);
+cup=mix(0.5,0.2,se);
+roll=0.0;}
+l=petal(u,v,aPetal.x,aPetal2.x,aPetal.z,aPetal.w,phi,bend,wrap,cup,roll,sep);
+lu=petal(min(u+0.02,1.0)-(u>0.98?0.04:0.0),v,aPetal.x,aPetal2.x,aPetal.z,aPetal.w,phi,bend,wrap,cup,roll,sep);
+lv=petal(u,v+dv,aPetal.x,aPetal2.x,aPetal.z,aPetal.w,phi,bend,wrap,cup,roll,sep);
+}else{
+float th=u*3.14159265,ph=v*6.2831853;
+l=vec3(sin(th)*cos(ph)*0.15,-0.06+cos(th)*0.13,sin(th)*sin(ph)*0.15);
+lu=l+vec3(0.0,0.01,0.0);
+lv=l+vec3(-sin(ph),0.0,cos(ph))*0.01;}
+vec3 wo=windOffset(id,t)*uWind;
+vec3 head=headNow(aRoseA.xyz,appear,t)+wo;
+vec3 A=normalize(aRoseB.xyz+vec3(wo.x,0.0,wo.z)*1.6);
+vec3 ref=abs(A.y)<0.95?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);
+vec3 E=normalize(cross(ref,A));
+vec3 F=cross(E,A);
+float sp=aRoseB.w;
+mat3 M=mat3(E*cos(sp)+F*sin(sp),A,-E*sin(sp)+F*cos(sp));
+vec3 world=head+scale*(M*l);
+vec3 cr=cross(lu-l,lv-l);
+vec3 N=dot(cr,cr)>1e-14?normalize(M*cr):A;
+vec3 rd=normalize(vec3(aUV.z-0.5,aUV.w-0.25,fract(aUV.z*13.7)-0.5)+1e-4);
+float e=easeOut(asmb);
+vec3 pos=mix(world+rd*(0.35+1.1*aUV.w)+vec3(0.0,0.25,0.0),world,e);
+float tone=0.86+0.26*fract(sin(id*12.9898)*43758.5453);
+vec3 base;
+float ao=1.0;
+if(type<0.5){
+float c=0.14+0.56*u*(0.5+0.5*k)+0.2*smoothstep(0.86,1.0,abs(v))+0.14*smoothstep(0.88,1.0,u);
+base=redRamp(c*tone);
+ao=mix(0.35,1.0,smoothstep(0.0,0.75,u))*mix(0.55,1.0,k);
+}else if(type<1.5){
+base=mix(vec3(0.05,0.17,0.06),vec3(0.24,0.42,0.14),u);
+base=mix(base,vec3(0.42,0.08,0.05),smoothstep(0.86,1.0,u));
+}else{base=vec3(0.12,0.3,0.1);}
+base=pow(base,vec3(2.2));
+vec3 V=normalize(cameraPosition-pos);
+if(dot(N,V)<0.0)N=-N;
+vec3 L1=normalize(vec3(-0.5,0.75,0.62));
+vec3 L2=normalize(vec3(0.75,-0.25,0.5));
+float diff=max(dot(N,L1),0.0),fill=max(dot(N,L2),0.0);
+float rim=pow(1.0-abs(dot(N,V)),3.0);
+vColor=base*(0.22+1.25*diff)*ao+base*fill*0.35+vec3(0.5,0.06,0.07)*rim*0.06*ao+(1.0-e)*vec3(0.12,0.01,0.02);
+vec4 mv=viewMatrix*vec4(pos,1.0);
+gl_PointSize=uSize*(0.75+0.5*fract(aUV.z*7.31))*uPxScale/-mv.z*mix(0.35,1.0,e);
+gl_Position=projectionMatrix*mv;}
+`;
+const dotFragment=`
+varying vec3 vColor;
+void main(){
+vec2 c=gl_PointCoord-0.5;float d=length(c);
+if(d>0.5)discard;
+float a=smoothstep(0.5,0.3,d);
+float hl=1.0+0.22*smoothstep(0.3,0.0,length(c-vec2(-0.12,-0.12)));
+gl_FragColor=vec4(pow(vColor*hl,vec3(0.4545)),a);}
+`;
+const foliageVertex=common+`
+attribute vec3 aBase,aNormal;
+attribute vec4 aRose,aInfo,aParam;
+varying vec3 vColor;
+void main(){
+float kind=aInfo.x,rid=aInfo.y,appear=aInfo.z,seed=aInfo.w;
+float t=uT;
+float gw=uWind*gust(t);
+vec3 delta=vec3(0.0);
+if(aRose.w>=0.0)delta=(headNow(aRose.xyz,aRose.w,t)-aRose.xyz)+windOffset(rid,t)*uWind;
+vec3 p=position;
+vec3 base;
+float vis=1.0;
+float u=aParam.x,v=aParam.y;
+if(kind<0.5){
+float g=easeOut(clamp((t-appear)/3.5,0.0,1.0));
+float asmb=clamp((t-appear-aParam.w*1.2)/1.0,0.0,1.0);
+vis=asmb;
+p=aBase+(position-aBase)*mix(0.12,1.0,g);
+p+=aNormal*sin(t*2.2+seed*6.28+u*1.7)*0.07*u*u*(0.25+gw)*(0.6+seed);
+p+=aParam.z<0.5?delta*0.85:vec3(sin(t*0.7+seed*5.0),0.0,0.0)*0.03*u*uWind;
+vec3 em=vec3(0.03,0.24,0.11),fo=vec3(0.02,0.14,0.06),sa=vec3(0.26,0.4,0.29);
+base=mix(mix(fo,em,smoothstep(0.0,0.6,seed)),sa,0.25*smoothstep(0.6,1.0,seed));
+float vein=abs(v)<0.05?1.0:step(fract(u*7.0-abs(v)*1.8),0.07)*step(0.12,abs(v))*step(abs(v),0.88);
+base=mix(base,base*1.7+vec3(0.03,0.06,0.03),vein*0.55);
+base*=mix(1.0,0.6,smoothstep(0.88,1.0,abs(v)));
+p=mix(p+aNormal*0.35+vec3(0.0,0.2,0.0),p,easeOut(asmb));
+}else{
+float s=aParam.x;
+float grow=clamp((t-appear-0.8)/6.0,0.0,1.0);
+vis=step(s,grow*1.02);
+p=position+delta*pow(1.0-s,1.6);
+base=kind<1.5?mix(vec3(0.09,0.24,0.09),vec3(0.22,0.42,0.16),0.5+0.5*aParam.y):mix(vec3(0.42,0.13,0.07),vec3(0.2,0.3,0.1),v);}
+if(vis<=0.0){gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;vColor=vec3(0.0);return;}
+base=pow(base,vec3(2.2));
+vec3 N=normalize(aNormal);
+vec3 V=normalize(cameraPosition-p);
+if(dot(N,V)<0.0)N=-N;
+float diff=max(dot(N,normalize(vec3(-0.5,0.75,0.62))),0.0);
+float spec=pow(max(dot(N,normalize(normalize(vec3(-0.5,0.75,0.62))+V)),0.0),24.0);
+vColor=base*(0.3+1.2*diff)+vec3(0.12,0.2,0.12)*spec*0.3*(kind<0.5?1.0:0.3);
+vec4 mv=viewMatrix*vec4(p,1.0);
+gl_PointSize=uSize*(kind<0.5?0.95:0.8)*(0.8+0.4*aParam.w)*uPxScale/-mv.z;
+gl_Position=projectionMatrix*mv;}
+`;
+const dustVertex=`
+uniform float uT,uDust,uPxScale;
+attribute float seed;
+varying float vA;varying float vS;
+void main(){
+vec3 p=position;
+p.y=mod(p.y+8.0+uT*(0.06+seed*0.1),18.0)-8.0;
+p.x+=sin(uT*0.2+seed*40.0)*0.4;
+p.z+=cos(uT*0.17+seed*23.0)*0.3;
+vec4 mv=viewMatrix*vec4(p,1.0);
+gl_PointSize=(1.0+seed*2.2)*uPxScale*(18.0/-mv.z);
+vA=uDust*(0.2+0.8*pow(0.5+0.5*sin(uT*(0.6+seed)+seed*60.0),2.0));
+vS=seed;
+gl_Position=projectionMatrix*mv;}
+`;
+const dustFragment=`
+varying float vA;varying float vS;
+void main(){
+float d=length(gl_PointCoord-0.5);
+float a=smoothstep(0.5,0.0,d)*vA*0.45;
+gl_FragColor=vec4(pow(mix(vec3(0.9,0.25,0.28),vec3(1.0,0.7,0.55),vS)*a,vec3(0.4545)),1.0);}
+`;
+
+/* ---------- stage, timeline, camera ---------- */
+const q=new URLSearchParams(location.search);
+const density=q.has('q')?Number(q.get('q')):(navigator.maxTouchPoints>0?.5:1);
+const box=document.getElementById('box'),glCanvas=document.getElementById('gl'),glowC=document.getElementById('glow'),gctx=glowC.getContext('2d');
+const renderer=new THREE.WebGLRenderer({canvas:glCanvas,antialias:true,powerPreference:'high-performance'});
+renderer.setClearColor(0x020001);
+const camera=new THREE.PerspectiveCamera(38,9/16,.1,200);
+const U={uT:{value:0},uWind:{value:.2},uDust:{value:0},uSize:{value:58},uPxScale:{value:1},uDomeC:{value:DOME_C.clone()}};
+let SW=0,SH=0;
+function resize(){
+let h=innerHeight,w=h*9/16;if(w>innerWidth){w=innerWidth;h=w*16/9}
+SW=Math.floor(w);SH=Math.floor(h);
+box.style.width=SW+'px';box.style.height=SH+'px';
+renderer.setPixelRatio(Math.min(1920/SH,2));renderer.setSize(SW,SH);
+glowC.width=Math.round(SW/3);glowC.height=Math.round(SH/3);
+camera.aspect=SW/SH;camera.updateProjectionMatrix();
+U.uPxScale.value=(SH*renderer.getPixelRatio())/1920}
+addEventListener('resize',resize);resize();
+
+const se=x=>.5-.5*Math.cos(Math.PI*Math.min(1,Math.max(0,x)));
+const SEG=[[0,11,[1.22,-20,9,.9]],[11,17,[1.02,-30,13,1.1]],[17,25,[.98,14,11,1]],[25,30,[1,26,7,1]]];
+function rig(t){let c=[1.6,-8,5,1.2];
+for(const[a,b,e]of SEG){if(t>=b)c=e;else{if(t>a){const k=se((t-a)/(b-a));c=c.map((v,i)=>v+(e[i]-v)*k)}break}}
+return c}
+const BOX_W=8.6,BOX_H=12.2,target=V(0,0,-.9);
+function place(t){
+let[m,az,el,ty]=rig(t);
+if(t>30){const s=t-30;az=26*Math.cos(s*.1);el=7+3*Math.sin(s*.13)}
+const tv=Math.tan(camera.fov*Math.PI/360),fit=Math.max(BOX_H/(2*tv),BOX_W/(2*tv*camera.aspect)),d=fit*m,a=az*D,e=el*D;
+target.set(0,ty,-.9);
+camera.position.set(target.x+d*Math.sin(a)*Math.cos(e),target.y+d*Math.sin(e),target.z+d*Math.cos(a)*Math.cos(e));
+camera.lookAt(target)}
+
+/* ---------- build + run ---------- */
+const frozen=q.has('t');let T=frozen?Number(q.get('t')):0,paused=false;
+function geo(at,n){const g=new THREE.BufferGeometry();for(const k in at)g.setAttribute(k,new THREE.BufferAttribute(at[k],at[k].length/n));return g}
+function build(){
+const scene=new THREE.Scene();
+const back=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.ShaderMaterial({depthWrite:false,depthTest:false,
+vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy*2.0,0.9999,1.0);}`,
+fragmentShader:`varying vec2 vUv;void main(){float d=length((vUv-vec2(0.5,0.6))*vec2(1.0,0.62));vec3 c=mix(vec3(0.03,0.003,0.006),vec3(0.002,0.0,0.001),smoothstep(0.0,0.5,d));gl_FragColor=vec4(pow(c,vec3(0.4545)),1.0);}`}));
+back.frustumCulled=false;back.renderOrder=-1;scene.add(back);
+const roses=buildRoses(density),foliage=buildFoliage(density),dust=buildDust();
+const dot=vs=>new THREE.ShaderMaterial({uniforms:U,vertexShader:vs,fragmentShader:dotFragment,alphaToCoverage:true});
+const P=[new THREE.Points(geo(foliage.attributes,foliage.count),dot(foliageVertex)),
+new THREE.Points(geo(roses.attributes,roses.count),dot(roseVertex)),
+new THREE.Points(geo({position:dust.position,seed:dust.seed},dust.seed.length),new THREE.ShaderMaterial({uniforms:U,vertexShader:dustVertex,fragmentShader:dustFragment,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}))];
+P.forEach(p=>{p.frustumCulled=false;scene.add(p)});P[2].renderOrder=5;
+console.info('[bouquet]',roses.count+foliage.count+dust.seed.length,'particles');
+let last=performance.now();
+function frame(now){
+const dt=Math.min((now-last)/1000,.05);last=now;
+if(!frozen&&!paused)T+=dt;
+U.uT.value=T;U.uWind.value=.2+.8*se((T-24)/4);U.uDust.value=se(T/5);
+place(T);renderer.render(scene,camera);
+gctx.imageSmoothingQuality='high';gctx.drawImage(glCanvas,0,0,glowC.width,glowC.height);
+requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+const ld=document.getElementById('load');ld.style.opacity=0;setTimeout(()=>ld.remove(),700)}
+addEventListener('keydown',e=>{
+if(e.code==='Space'){e.preventDefault();paused=!paused}
+else if(e.key==='r'||e.key==='R'){T=0;paused=false}
+else if(e.key==='f'||e.key==='F')document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()});
+box.addEventListener('click',()=>{paused=!paused});
+requestAnimationFrame(()=>setTimeout(build,30));
+</script>
+</body>
+</html>
